@@ -5,10 +5,17 @@ import pandas as pd
 import joblib
 import os
 import tempfile
+import random
 
 app = Flask(__name__)
 
 pipeline = joblib.load('music_genre_pipeline.joblib')
+
+# Load song recommendations
+try:
+    songs_df = pd.read_csv('gtzan_genre_examples.csv')
+except FileNotFoundError:
+    songs_df = pd.DataFrame()  # Empty DataFrame if file not found
 
 def extract_features(file_path):
     try:
@@ -49,6 +56,23 @@ def extract_features(file_path):
     except Exception as e:
         print(f"Error extracting features: {e}")
         return None
+
+def get_song_recommendations(genre, num_songs=5):
+    """Get random song recommendations for a specific genre"""
+    if songs_df.empty:
+        return []
+
+    # Filter songs by genre
+    genre_songs = songs_df[songs_df['genre'] == genre.lower()]
+
+    if genre_songs.empty:
+        return []
+
+    # Get random sample of songs (or all if less than num_songs available)
+    sample_size = min(num_songs, len(genre_songs))
+    recommended_songs = genre_songs.sample(n=sample_size).to_dict('records')
+
+    return recommended_songs
 
 @app.route('/')
 def home():
@@ -382,6 +406,65 @@ def home():
                 display: block;
             }
 
+            .recommendations {
+                border-top: 1px solid rgba(255, 255, 255, 0.1);
+                padding-top: 20px;
+                margin-top: 20px;
+            }
+
+            .recommendations h4 {
+                color: #888888;
+                font-size: 0.8em;
+                text-transform: uppercase;
+                letter-spacing: 1.2px;
+                margin-bottom: 15px;
+                font-weight: 500;
+            }
+
+            .song-item {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                padding: 12px 0;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+                animation: slideIn 0.5s ease-out backwards;
+            }
+
+            .song-item:last-child {
+                border-bottom: none;
+            }
+
+            .song-item:nth-child(2) { animation-delay: 0.6s; }
+            .song-item:nth-child(3) { animation-delay: 0.7s; }
+            .song-item:nth-child(4) { animation-delay: 0.8s; }
+            .song-item:nth-child(5) { animation-delay: 0.9s; }
+            .song-item:nth-child(6) { animation-delay: 1.0s; }
+
+            .song-info {
+                flex: 1;
+            }
+
+            .song-title {
+                color: #ffffff;
+                font-weight: 600;
+                font-size: 0.95em;
+                margin-bottom: 2px;
+            }
+
+            .song-artist {
+                color: #999999;
+                font-size: 0.85em;
+                font-weight: 400;
+            }
+
+            .song-number {
+                color: #666666;
+                font-size: 0.8em;
+                font-weight: 500;
+                margin-right: 15px;
+                min-width: 20px;
+            }
+
             @media (max-width: 600px) {
                 .container {
                     padding: 40px 25px;
@@ -391,6 +474,14 @@ def home():
                 }
                 .genre {
                     font-size: 1.8em;
+                }
+                .song-item {
+                    flex-direction: column;
+                    align-items: flex-start;
+                    gap: 5px;
+                }
+                .song-number {
+                    margin-right: 0;
                 }
             }
         </style>
@@ -428,6 +519,10 @@ def home():
                 <div class="top-predictions">
                     <h4>Prediction Breakdown</h4>
                     <div id="topPredictions"></div>
+                </div>
+                <div class="recommendations" id="recommendations" style="display:none;">
+                    <h4>🎵 Recommended Songs</h4>
+                    <div id="songList"></div>
                 </div>
             </div>
 
@@ -514,6 +609,29 @@ def home():
                     });
                     document.getElementById('topPredictions').innerHTML = topPredictions;
 
+                    // Display song recommendations
+                    const recommendationsDiv = document.getElementById('recommendations');
+                    const songList = document.getElementById('songList');
+
+                    if (data.recommendations && data.recommendations.length > 0) {
+                        let songsHtml = '';
+                        data.recommendations.forEach((song, index) => {
+                            songsHtml += `
+                                <div class="song-item">
+                                    <div class="song-number">${index + 1}</div>
+                                    <div class="song-info">
+                                        <div class="song-title">${song.song}</div>
+                                        <div class="song-artist">${song.artist}</div>
+                                    </div>
+                                </div>
+                            `;
+                        });
+                        songList.innerHTML = songsHtml;
+                        recommendationsDiv.style.display = 'block';
+                    } else {
+                        recommendationsDiv.style.display = 'none';
+                    }
+
                     resultDiv.style.display = 'block';
 
                 } catch (error) {
@@ -568,10 +686,14 @@ def predict():
         top_3_genres = pipeline['encoder'].inverse_transform(top_3_indices)
         top_3_confidences = prediction_proba[0][top_3_indices]
 
+        # Get song recommendations for the predicted genre
+        recommendations = get_song_recommendations(genre)
+
         result = {
             'predicted_genre': genre,
             'confidence': float(confidence),
-            'top_predictions': [{'genre': g, 'confidence': float(c)} for g, c in zip(top_3_genres, top_3_confidences)]
+            'top_predictions': [{'genre': g, 'confidence': float(c)} for g, c in zip(top_3_genres, top_3_confidences)],
+            'recommendations': recommendations
         }
 
         os.unlink(tmp_path)
